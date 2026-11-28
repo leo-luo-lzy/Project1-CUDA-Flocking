@@ -161,6 +161,9 @@ void Boids::initSimulation(int N) {
   cudaMalloc((void**)&dev_vel2, N * sizeof(glm::vec3));
   checkCUDAErrorWithLine("cudaMalloc dev_vel2 failed!");
 
+  cudaMemset(dev_vel1, 0, N * sizeof(glm::vec3));
+  cudaMemset(dev_vel2, 0, N * sizeof(glm::vec3));
+
   // LOOK-1.2 - This is a typical CUDA kernel invocation.
   kernGenerateRandomPosArray<<<fullBlocksPerGrid, blockSize>>>(1, numObjects,
     dev_pos, scene_scale);
@@ -243,7 +246,45 @@ __device__ glm::vec3 computeVelocityChange(int N, int iSelf, const glm::vec3 *po
   // Rule 1: boids fly towards their local perceived center of mass, which excludes themselves
   // Rule 2: boids try to stay a distance d away from each other
   // Rule 3: boids try to match the speed of surrounding boids
-  return glm::vec3(0.0f, 0.0f, 0.0f);
+  glm::vec3 center = glm::vec3(0.0f, 0.0f, 0.0f);
+  glm::vec3 separation = glm::vec3(0.0f, 0.0f, 0.0f);
+  glm::vec3 alignment = glm::vec3(0.0f, 0.0f, 0.0f);
+
+  int rule1Count = 0;
+  int rule3Count = 0;
+
+  for (int i = 0; i < N; ++i) {
+    if (i == iSelf) {
+      continue;
+    }
+    glm::vec3 diff = pos[i] - pos[iSelf];
+    float dist = glm::length(diff);
+    if (dist < rule1Distance) {
+      center += pos[i];
+      rule1Count++;
+    }
+    if (dist < rule2Distance) {
+      separation -= diff;
+    }
+    if (dist < rule3Distance) {
+      alignment += vel[i];
+      rule3Count++;
+    }
+    }
+    glm::vec3 v1 = glm::vec3(0.0f, 0.0f, 0.0f);
+    glm::vec3 v2 = glm::vec3(0.0f, 0.0f, 0.0f);
+    glm::vec3 v3 = glm::vec3(0.0f, 0.0f, 0.0f);
+
+    if (rule1Count > 0) {
+      center /= rule1Count;
+      v1 =  (center-pos[iSelf])*rule1Scale;
+    }
+    v2 = separation * rule2Scale;
+    if (rule3Count > 0) {
+      alignment /= rule3Count;
+      v3 = alignment * rule3Scale;
+    }
+  return v1 + v2 + v3;
 }
 
 /**
@@ -255,6 +296,15 @@ __global__ void kernUpdateVelocityBruteForce(int N, glm::vec3 *pos,
   // Compute a new velocity based on pos and vel1
   // Clamp the speed
   // Record the new velocity into vel2. Question: why NOT vel1?
+  int index = blockIdx.x*blockDim.x + threadIdx.x;
+  if (index >= N) {
+    return;
+  }
+  glm::vec3 newVel =  vel1[index]+computeVelocityChange(N, index, pos, vel1);
+  if (glm::length(newVel) > maxSpeed) {
+    newVel = glm::normalize(newVel) * maxSpeed;
+  }
+  vel2[index] = newVel;
 }
 
 /**
@@ -359,6 +409,12 @@ __global__ void kernUpdateVelNeighborSearchCoherent(
 void Boids::stepSimulationNaive(float dt) {
   // TODO-1.2 - use the kernels you wrote to step the simulation forward in time.
   // TODO-1.2 ping-pong the velocity buffers
+  dim3 fullBlocksPerGrid((numObjects+blockSize-1)/blockSize);
+
+  kernUpdateVelocityBruteForce<<<fullBlocksPerGrid, blockSize>>>(numObjects, dev_pos, dev_vel1, dev_vel2);
+  kernUpdatePos<<<fullBlocksPerGrid, blockSize>>>(numObjects, dt, dev_pos, dev_vel2);
+
+  std::swap(dev_vel1, dev_vel2);
 }
 
 void Boids::stepSimulationScatteredGrid(float dt) {
