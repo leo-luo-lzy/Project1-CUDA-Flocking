@@ -182,6 +182,15 @@ void Boids::initSimulation(int N) {
   gridMinimum.z -= halfGridWidth;
 
   // TODO-2.1 TODO-2.3 - Allocate additional buffers here.
+    cudaMalloc((void**)&dev_particleArrayIndices, N*sizeof(int));
+    cudaMalloc((void**)&dev_particleGridIndices, N * sizeof(int));
+
+    dev_thrust_particleArrayIndices = thrust::device_ptr<int>(dev_particleArrayIndices);
+    dev_thrust_particleGridIndices = thrust::device_ptr<int>(dev_particleGridIndices);
+
+    cudaMalloc((void**)&dev_gridCellStartIndices, gridCellCount * sizeof(int));
+    cudaMalloc((void**)&dev_gridCellEndIndices, gridCellCount * sizeof(int));
+
   cudaDeviceSynchronize();
 }
 
@@ -349,6 +358,18 @@ __global__ void kernComputeIndices(int N, int gridResolution,
     // - Label each boid with the index of its grid cell.
     // - Set up a parallel array of integer indices as pointers to the actual
     //   boid data in pos and vel1/vel2
+    int index = (blockIdx.x*blockDim.x)+ threadIdx.x;
+    if(index>=N){
+      return;
+    }
+    glm::vec3 gridPos =(pos[index]-gridMin)*inverseCellWidth;
+    int x = (int)gridPos.x;
+    int y = (int)gridPos.y;
+    int z = (int)gridPos.z;
+
+    indices[index] = index;
+    gridIndices[index] = gridIndex3Dto1D(x,y,z,gridResolution);
+
 }
 
 // LOOK-2.1 Consider how this could be useful for indicating that a cell
