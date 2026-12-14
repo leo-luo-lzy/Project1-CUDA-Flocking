@@ -422,6 +422,7 @@ __global__ void kernUpdateVelNeighborSearchCoherent(
   // - Access each boid in the cell and compute velocity change from
   //   the boids rules, if this boid is within the neighborhood distance.
   // - Clamp the speed change before putting the new speed in vel2
+
 }
 
 /**
@@ -451,6 +452,20 @@ void Boids::stepSimulationScatteredGrid(float dt) {
   // - Perform velocity updates using neighbor search
   // - Update positions
   // - Ping-pong buffers as needed
+  dim3 fullBlocksPerGrid((numObjects+blockSize-1)/blockSize);
+  kernComputeIndices<<<fullBlocksPerGrid, blockSize>>>(
+        numObjects,
+        gridSideCount,
+        gridMinimum,
+        gridInverseCellWidth,
+        dev_pos,
+        dev_particleArrayIndices,
+        dev_particleGridIndices);
+  
+  thrust::sort_by_key(
+    dev_thrust_particleGridIndices, 
+    dev_thrust_particleGridIndices + numObjects, 
+    dev_thrust_particleArrayIndices);
 }
 
 void Boids::stepSimulationCoherentGrid(float dt) {
