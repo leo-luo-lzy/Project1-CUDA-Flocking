@@ -387,6 +387,17 @@ __global__ void kernIdentifyCellStartEnd(int N, int *particleGridIndices,
   // Identify the start point of each cell in the gridIndices array.
   // This is basically a parallel unrolling of a loop that goes
   // "this index doesn't match the one before it, must be a new cell!"
+  int index = (blockIdx.x * blockDim.x) + threadIdx.x;
+  if(index >= N) {
+    return;
+  }
+  int cell = particleGridIndices[index];
+  if(index == 0 || cell != particleGridIndices[index-1]) {
+    gridCellStartIndices[cell] = index;
+  }
+  if(index == N-1 || cell != particleGridIndices[index+1]) {
+    gridCellEndIndices[cell] = index+1;
+  }
 }
 
 __global__ void kernUpdateVelNeighborSearchScattered(
@@ -466,6 +477,13 @@ void Boids::stepSimulationScatteredGrid(float dt) {
     dev_thrust_particleGridIndices, 
     dev_thrust_particleGridIndices + numObjects, 
     dev_thrust_particleArrayIndices);
+  
+  dim3 cellBlocksPerGrid((gridCellCount + blockSize - 1) / blockSize);
+  kernResetIntBuffer<<<cellBlocksPerGrid, blockSize>>>(gridCellCount, dev_gridCellStartIndices, -1);
+  kernResetIntBuffer<<<cellBlocksPerGrid, blockSize>>>(gridCellCount, dev_gridCellEndIndices, -1);
+  kernIdentifyCellStartEnd<<<fullBlocksPerGrid, blockSize>>>(numObjects, dev_particleGridIndices, dev_gridCellStartIndices, dev_gridCellEndIndices);
+
+  
 }
 
 void Boids::stepSimulationCoherentGrid(float dt) {
