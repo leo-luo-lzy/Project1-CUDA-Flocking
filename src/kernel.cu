@@ -414,6 +414,82 @@ __global__ void kernUpdateVelNeighborSearchScattered(
   // - Access each boid in the cell and compute velocity change from
   //   the boids rules, if this boid is within the neighborhood distance.
   // - Clamp the speed change before putting the new speed in vel2
+  int index = (blockIdx.x * blockDim.x) + threadIdx.x;
+  if(index >= N) {
+    return;
+  }
+  glm::vec3 gridPos = (pos[index] - gridMin) * inverseCellWidth;
+  int x = (int)gridPos.x;
+  int y = (int)gridPos.y;
+  int z = (int)gridPos.z;
+
+  int dx = (gridPos.x - x) < 0.5f ? -1 : 1;
+  int dy = (gridPos.y - y) < 0.5f ? -1 : 1;
+  int dz = (gridPos.z - z) < 0.5f ? -1 : 1;
+
+  glm::vec3 center(0.0f);
+  glm::vec3 separation(0.0f);
+  glm::vec3 alignment(0.0f);
+
+  int rule1Count = 0;
+  int rule3Count = 0;
+
+  glm::vec3 v1(0.0f);
+  glm::vec3 v2(0.0f);
+  glm::vec3 v3(0.0f);
+  for(int k=0;k<2;k++){
+    for(int j=0;j<2;j++){
+      for(int i=0;i<2;i++){
+        int nx = x+i*dx;
+        int ny = y+j*dy;
+        int nz = z+k*dz;
+        if(nx<0||nx>=gridResolution||
+          ny<0||ny>=gridResolution||
+          nz<0||nz>=gridResolution){
+          continue;
+        }
+        int cell = gridIndex3Dto1D(nx,ny,nz,gridResolution);
+        int startIndex = gridCellStartIndices[cell];
+        int endIndex = gridCellEndIndices[cell];
+        if(startIndex == -1 || endIndex == -1){
+          continue;
+        }
+        for(int p = startIndex;p<endIndex;p++){
+          int neiIndex = particleArrayIndices[p];
+          if(neiIndex == index){
+            continue;
+          }
+          glm::vec3 diff = pos[neiIndex] - pos[index];
+          float dist = glm::length(diff);
+          if(dist < rule1Distance){
+            center += pos[neiIndex];
+            rule1Count++;
+          }
+          if(dist < rule2Distance){
+            separation -= diff;
+          }
+          if(dist < rule3Distance){
+            alignment += vel1[neiIndex];
+            rule3Count++;
+          }
+        }
+      }
+    }
+  }
+  if(rule1Count > 0){
+    center /= rule1Count;
+    v1 = (center - pos[index]) * rule1Scale;
+  }
+  v2 = separation* rule2Scale;
+  if(rule3Count > 0){
+    alignment /= rule3Count;
+    v3 = alignment * rule3Scale;
+  }
+  glm::vec3 newVel = vel1[index] + v1 + v2 + v3;
+  if(glm::length(newVel) > maxSpeed){
+    newVel = glm::normalize(newVel) * maxSpeed;
+  }
+  vel2[index] = newVel;
 }
 
 __global__ void kernUpdateVelNeighborSearchCoherent(
