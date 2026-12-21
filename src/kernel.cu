@@ -48,6 +48,7 @@ void checkCUDAError(const char *msg, int line = -1) {
 
 /*! Block size used for CUDA kernel launch. */
 #define blockSize 128
+#define USE_27_CELLS 0
 
 // LOOK-1.2 Parameters for the boids algorithm.
 // These worked well in our reference implementation.
@@ -170,7 +171,14 @@ void Boids::initSimulation(int N) {
   checkCUDAErrorWithLine("kernGenerateRandomPosArray failed!");
 
   // LOOK-2.1 computing grid params
-  gridCellWidth = 2.0f * std::max(std::max(rule1Distance, rule2Distance), rule3Distance);
+  // gridCellWidth = 2.0f * std::max(std::max(rule1Distance, rule2Distance), rule3Distance);
+  float maxDistance = std::max(std::max(rule1Distance, rule2Distance), rule3Distance);
+  if(!USE_27_CELLS){
+    gridCellWidth = 2.0f * maxDistance;
+  }
+  else {
+    gridCellWidth = maxDistance;
+  }
   int halfSideCount = (int)(scene_scale / gridCellWidth) + 1;
   gridSideCount = 2 * halfSideCount;
 
@@ -437,12 +445,17 @@ __global__ void kernUpdateVelNeighborSearchScattered(
   glm::vec3 v1(0.0f);
   glm::vec3 v2(0.0f);
   glm::vec3 v3(0.0f);
-  for(int k=0;k<2;k++){
-    for(int j=0;j<2;j++){
-      for(int i=0;i<2;i++){
-        int nx = x+i*dx;
-        int ny = y+j*dy;
-        int nz = z+k*dz;
+
+  int begin =0;
+  if(USE_27_CELLS){
+    begin = -1;
+  }
+  for(int k=begin;k<2;k++){
+    for(int j=begin;j<2;j++){
+      for(int i=begin;i<2;i++){
+        int nx = x+(USE_27_CELLS?i:i*dx);
+        int ny = y+(USE_27_CELLS?j:j*dy);
+        int nz = z+(USE_27_CELLS?k:k*dz);
         if(nx<0||nx>=gridResolution||
           ny<0||ny>=gridResolution||
           nz<0||nz>=gridResolution){
