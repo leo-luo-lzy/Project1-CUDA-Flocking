@@ -413,7 +413,7 @@ __global__ void kernIdentifyCellStartEnd(int N, int *particleGridIndices,
   }
 }
 
-__global__ void KernReorderPosVel(
+__global__ void kernReorderPosVel(
   int N, int *particleArrayIndices,
   glm::vec3 *pos, glm::vec3 *vel,
   glm::vec3 *posSorted, glm::vec3 *velSorted
@@ -542,6 +542,86 @@ __global__ void kernUpdateVelNeighborSearchCoherent(
   // - Access each boid in the cell and compute velocity change from
   //   the boids rules, if this boid is within the neighborhood distance.
   // - Clamp the speed change before putting the new speed in vel2
+  int index = (blockIdx.x * blockDim.x) + threadIdx.x;
+  if(index >= N) {
+    return;
+  }
+  glm::vec3 gridPos = (pos[index] - gridMin) * inverseCellWidth;
+  int x = (int)gridPos.x;
+  int y = (int)gridPos.y;
+  int z = (int)gridPos.z;
+
+  int dx = (gridPos.x - x) < 0.5f ? -1 : 1;
+  int dy = (gridPos.y - y) < 0.5f ? -1 : 1;
+  int dz = (gridPos.z - z) < 0.5f ? -1 : 1;
+
+  glm::vec3 center(0.0f);
+  glm::vec3 separation(0.0f);
+  glm::vec3 alignment(0.0f);
+
+  int rule1Count = 0;
+  int rule3Count = 0;
+
+  glm::vec3 v1(0.0f);
+  glm::vec3 v2(0.0f);
+  glm::vec3 v3(0.0f);
+
+  int begin =0;
+  if(USE_27_CELLS){
+    begin = -1;
+  }
+  for(int k=begin;k<2;k++){
+    for(int j=begin;j<2;j++){
+      for(int i=begin;i<2;i++){
+        int nx = x+(USE_27_CELLS?i:i*dx);
+        int ny = y+(USE_27_CELLS?j:j*dy);
+        int nz = z+(USE_27_CELLS?k:k*dz);
+        if(nx<0||nx>=gridResolution||
+          ny<0||ny>=gridResolution||
+          nz<0||nz>=gridResolution){
+          continue;
+        }
+        int cell = gridIndex3Dto1D(nx,ny,nz,gridResolution);
+        int startIndex = gridCellStartIndices[cell];
+        int endIndex = gridCellEndIndices[cell];
+        if(startIndex == -1 || endIndex == -1){
+          continue;
+        }
+        for(int p = startIndex;p<endIndex;p++){
+          if(p == index){
+            continue;
+          }
+          glm::vec3 diff = pos[p] - pos[index];
+          float dist = glm::length(diff);
+          if(dist < rule1Distance){
+            center += pos[p];
+            rule1Count++;
+          }
+          if(dist < rule2Distance){
+            separation -= diff;
+          }
+          if(dist < rule3Distance){
+            alignment += vel1[p];
+            rule3Count++;
+          }
+        }
+      }
+    }
+  }
+  if(rule1Count > 0){
+    center /= rule1Count;
+    v1 = (center - pos[index]) * rule1Scale;
+  }
+  v2 = separation* rule2Scale;
+  if(rule3Count > 0){
+    alignment /= rule3Count;
+    v3 = alignment * rule3Scale;
+  }
+  glm::vec3 newVel = vel1[index] + v1 + v2 + v3;
+  if(glm::length(newVel) > maxSpeed){
+    newVel = glm::normalize(newVel) * maxSpeed;
+  }
+  vel2[index] = newVel;
 
 }
 
@@ -625,6 +705,45 @@ void Boids::stepSimulationCoherentGrid(float dt) {
   // - Perform velocity updates using neighbor search
   // - Update positions
   // - Ping-pong buffers as needed. THIS MAY BE DIFFERENT FROM BEFORE.
+  dim3 fullBlocksPerGrid((numObjects+blockSize-1)/blockSize);
+  kernComputeIndices<<<fullBlocksPerGrid, blockSize>>>(
+        numObjects,
+        gridSideCount,
+        gridMinimum,
+        gridInverseCellWidth,
+        dev_pos,
+        dev_particleArrayIndices,
+        dev_particleGridIndices);
+  
+  thrust::sort_by_key(
+    dev_thrust_particleGridIndices, 
+    dev_thrust_particleGridIndices + numObjects, 
+    dev_thrust_particleArrayIndices);
+  
+  dim3 cellBlocksPerGrid((gridCellCount + blockSize - 1) / blockSize);
+  kernResetIntBuffer<<<cellBlocksPerGrid, blockSize>>>(gridCellCount, dev_gridCellStartIndices, -1);
+  kernResetIntBuffer<<<cellBlocksPerGrid, blockSize>>>(gridCellCount, dev_gridCellEndIndices, -1);
+  kernIdentifyCellStartEnd<<<fullBlocksPerGrid, blockSize>>>(numObjects, dev_particleGridIndices, dev_gridCellStartIndices, dev_gridCellEndIndices);
+  
+  kernReorderPosVel<<<fullBlocksPerGrid, blockSize>>>(
+    numObjects, dev_particleArrayIndices,
+    dev_pos, dev_vel1, dev_posSorted, dev_velSorted);
+
+  kernUpdateVelNeighborSearchCoherent<<<fullBlocksPerGrid, blockSize>>>(
+    numObjects,
+    gridSideCount,
+    gridMinimum,
+    gridInverseCellWidth,
+    gridCellWidth,
+    dev_gridCellStartIndices,
+    dev_gridCellEndIndices,
+    dev_posSorted,
+    dev_velSorted,
+    dev_vel2);
+  
+  kernUpdatePos<<<fullBlocksPerGrid, blockSize>>>(numObjects, dt, dev_posSorted, dev_vel2);
+  std::swap(dev_pos, dev_posSorted);
+  std::swap(dev_vel1, dev_vel2);
 }
 
 void Boids::endSimulation() {
