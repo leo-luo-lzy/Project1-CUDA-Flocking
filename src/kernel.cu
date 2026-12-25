@@ -96,6 +96,8 @@ int *dev_gridCellEndIndices;   // to this cell?
 
 // TODO-2.3 - consider what additional buffers you might need to reshuffle
 // the position and velocity data to be coherent within cells.
+glm::vec3 *dev_posSorted;
+glm::vec3 *dev_velSorted;
 
 // LOOK-2.1 - Grid parameters based on simulation parameters.
 // These are automatically computed for you in Boids::initSimulation
@@ -190,14 +192,17 @@ void Boids::initSimulation(int N) {
   gridMinimum.z -= halfGridWidth;
 
   // TODO-2.1 TODO-2.3 - Allocate additional buffers here.
-    cudaMalloc((void**)&dev_particleArrayIndices, N*sizeof(int));
-    cudaMalloc((void**)&dev_particleGridIndices, N * sizeof(int));
+  cudaMalloc((void**)&dev_particleArrayIndices, N*sizeof(int));
+  cudaMalloc((void**)&dev_particleGridIndices, N * sizeof(int));
 
-    dev_thrust_particleArrayIndices = thrust::device_ptr<int>(dev_particleArrayIndices);
-    dev_thrust_particleGridIndices = thrust::device_ptr<int>(dev_particleGridIndices);
+  dev_thrust_particleArrayIndices = thrust::device_ptr<int>(dev_particleArrayIndices);
+  dev_thrust_particleGridIndices = thrust::device_ptr<int>(dev_particleGridIndices);
 
-    cudaMalloc((void**)&dev_gridCellStartIndices, gridCellCount * sizeof(int));
-    cudaMalloc((void**)&dev_gridCellEndIndices, gridCellCount * sizeof(int));
+  cudaMalloc((void**)&dev_gridCellStartIndices, gridCellCount * sizeof(int));
+  cudaMalloc((void**)&dev_gridCellEndIndices, gridCellCount * sizeof(int));
+
+  cudaMalloc((void**)&dev_posSorted, N * sizeof(glm::vec3));
+  cudaMalloc((void**)&dev_velSorted, N * sizeof(glm::vec3));
 
   cudaDeviceSynchronize();
 }
@@ -406,6 +411,21 @@ __global__ void kernIdentifyCellStartEnd(int N, int *particleGridIndices,
   if(index == N-1 || cell != particleGridIndices[index+1]) {
     gridCellEndIndices[cell] = index+1;
   }
+}
+
+__global__ void KernReorderPosVel(
+  int N, int *particleArrayIndices,
+  glm::vec3 *pos, glm::vec3 *vel,
+  glm::vec3 *posSorted, glm::vec3 *velSorted
+){
+  int index = (blockIdx.x * blockDim.x) + threadIdx.x;
+  if(index >= N) {
+    return;
+  }
+  int originalIndex = particleArrayIndices[index];
+  posSorted[index] = pos[originalIndex];
+  velSorted[index] = vel[originalIndex];
+
 }
 
 __global__ void kernUpdateVelNeighborSearchScattered(
@@ -617,6 +637,8 @@ void Boids::endSimulation() {
   cudaFree(dev_particleGridIndices);
   cudaFree(dev_gridCellStartIndices);
   cudaFree(dev_gridCellEndIndices);
+  cudaFree(dev_posSorted);
+  cudaFree(dev_velSorted);
 
 }
 
