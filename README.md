@@ -2,7 +2,7 @@
 Project 1 - Flocking**
 
 * Zhiyao Luo
-  * [LinkedIn](www.linkedin.com/in/leoluozy)
+  * [LinkedIn](https://www.linkedin.com/in/leoluozy)
 * Tested on: Windows 11 Education, i7-12700 32GB, NVIDIA T1000 4GB (CETS Virtual Lab)
 
 ![Boids flocking animation](images/boids.gif)
@@ -26,8 +26,11 @@ moving together has one color. There are three versions of the neighbor search:
 ### Methodology
 
 * Release build, V-sync off.
-* FPS was read from the window title. Most values are single readings, so differences
-  of about 5% or less may be noise.
+* FPS was read from the window title. Most configurations were measured once, so small
+  differences should be read with caution. Where I took two readings (coherent at 5k,
+  10k, and 100k, and scattered at 100k), I report the average.
+* With visualization off, the program still maps and unmaps the OpenGL buffers each
+  frame, so the FPS includes some overhead beyond the simulation kernels.
 * Unless noted: no visualization, block size 128, cell width 10 (8 cells checked).
 
 ### Number of boids
@@ -62,8 +65,8 @@ FPS with visualization:
 * **Coherent grid:** nearly flat up to 20k boids, probably because fixed per-frame
   costs (the window loop, buffer mapping, sorting) dominate. From 50k to 100k it only
   slows down about 1.7x.
-* **Visualization:** drawing adds roughly 0.3-0.4 ms per frame, so it matters most
-  when the simulation itself is fast.
+* **Visualization:** for the coherent grid, drawing adds roughly 0.3-0.4 ms per frame,
+  so it matters most when the simulation itself is fast.
 
 ### Block size
 
@@ -73,7 +76,8 @@ Measured with 50k boids.
 
 **How does changing the block count and block size affect performance?**
 
-The block count is about N / blockSize, so a larger block size means fewer blocks. A
+Each boid uses one thread, so the block count is N / blockSize, rounded up. With 50k
+boids, going from a block size of 32 to 256 reduces the count from 1,563 to 196. A
 block size of 32 was about 10% slower for naive and 13% slower for coherent, while 64
 and above were about the same. A likely reason is that a Turing SM holds at most 16
 blocks, so 16 x 32 = 512 threads fill only half of its 1024 thread slots. The
@@ -114,17 +118,27 @@ together: with search radius R = 5, a cell width of 2R needs 8 cells, while a ce
 width of R needs 27 cells to avoid missing neighbors.
 
 * **Benefit of smaller cells:** 27 cells of width R cover 27R³, while 8 cells of width
-  2R cover 64R³. That is about 42% of the volume, so fewer boids need a distance check.
+  2R cover 64R³. If boids were spread evenly, that would mean about 58% fewer
+  candidates to check. The real saving depends on how tightly they cluster.
 * **Cost of smaller cells:** each boid does more cell lookups, and the grid grows from
   22³ to 42³ cells, which all have to be reset every step.
 
 For the coherent grid, 27 cells made little difference at 5k-10k, was 29% slower at
 20k, and was 45% faster at 100k. The gain at 100k fits the smaller search volume. The
 drop at 20k may mean the extra lookups cost more than they save, but I did not profile
-it, and this does not explain why 10k was unaffected. The scattered grid also dropped
-at 20k (10%), but showed no clear gain at 50k or 100k.
+it, and this does not explain why 10k was unaffected. Timing each kernel and the sort
+separately would show where the extra time goes. The scattered grid also dropped at
+20k (10%), but showed no clear gain at 50k or 100k.
 
 ### Limitations
 
-A faster version runs more simulation steps in the same time, so the flocks may be
-clustered differently when the FPS is read.
+Each frame runs one simulation step, so a faster version has run more steps by the time
+I read its FPS. Its flocks may be more clustered, so the comparison is not perfectly
+even. Measuring after a fixed number of steps would be fairer.
+
+## Conclusion
+
+The uniform grid greatly reduced the cost of neighbor search, and making the boid data
+contiguous improved it further. At 50k boids, the coherent grid ran at 1311 FPS compared
+with 14.1 FPS for the naive version, about 93x faster. Block size had a small effect
+from 64 up, while the best cell width depended on the number of boids.
